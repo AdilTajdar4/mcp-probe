@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-probe"
+version = "0.1.0"
+description = "Measure MCP tool context costs, lint schemas and probe read-only tools"
+requires-python = ">=3.10"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "Adil Tajdar"}]
+
+[project.scripts]
+mcp-probe = "mcp_probe.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+tokens = ["tiktoken>=0.7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
