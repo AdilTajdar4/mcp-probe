@@ -62,6 +62,60 @@ The optional mode counts the same strings with `o200k_base`. First use may downl
 
 The linter flags missing tool and property descriptions, descriptions over 1,500 characters, untyped properties, untitled `anyOf` branches and objects missing `additionalProperties: false`. These are agent usability checks. Some findings are valid JSON Schema.
 
+## Per-tool token budgets
+
+Use `--max-tool-tokens` on `audit`, `config-audit` or `fuzz` to limit each tool independently. The fixture fits the 1,200-token catalog budget but exits 1 because `bloated` exceeds 100 tokens. Timing varies.
+
+```sh
+mcp-probe audit "python3 tests/fixtures/mock_mcp_server.py" --max-tokens 1200 --max-tool-tokens 100
+```
+
+```text
+server  init 24.90 ms  resources 1
+TOOL     TOKENS  ISSUES
+echo         80       0
+bloated     683       1
+  - tool: description exceeds 1500 characters
+trap         92       6
+  - tool: missing description
+  - inputSchema: missing additionalProperties:false
+  - inputSchema.properties.query: missing description
+  - inputSchema.properties.query: untyped property
+  - inputSchema.properties.filter.items.anyOf[0]: anyOf branch missing title
+  - inputSchema.properties.filter.items.anyOf[1]: anyOf branch missing title
+slow         58       0
+broken       59       0
+write        47       0
+healthy      59       0
+
+TOP TOOLS
+TOOL            TOKENS    SHARE  BUDGET  STATUS
+server/bloated     683   63.36%     100  OVER
+server/trap         92    8.53%     100  ok
+server/echo         80    7.42%     100  ok
+server/broken       59    5.47%     100  ok
+server/healthy      59    5.47%     100  ok
+
+server/bloated (683 tokens) costs more than the other 6 tools combined (395 tokens)
+
+Tool token budget exceeded for server/bloated (683 tokens > 100 allowed)
+FAIL  1078 tokens  7 issues  $0.001078/turn
+```
+
+To allow an exception, save this as `budgets.json`. Limits are non-negative integers. Equality passes.
+
+```json
+{"default": 100, "tools": {"bloated": 683, "demo/echo": 80}}
+```
+
+```sh
+mcp-probe audit "python3 tests/fixtures/mock_mcp_server.py" --tool-budgets budgets.json --json
+```
+
+For `config-audit`, a `server/tool` limit takes precedence over a tool name. A tool limit overrides the file default. A flat map like `{"bloated": 683}` also works. Without a file default, unmatched tools use `--max-tool-tokens` if supplied and otherwise have no limit.
+
+With either flag, JSON adds `max_tool_tokens` (effective default or `null`), `tool_budget_violations` (all overages) and `top_tools` (up to five tools ranked by tokens, with catalog share, budget and overage status).
+
 ## Probe read-only tools
 
 ```sh
@@ -103,7 +157,9 @@ Add these GitHub Actions steps after checkout and Python setup. Replace the fixt
 
 ```yaml
 - run: python -m pip install -e .
-- run: mcp-probe audit "python tests/fixtures/mock_mcp_server.py --clean" --max-tokens 100 --strict-schema --json
+- run: mcp-probe audit "python tests/fixtures/mock_mcp_server.py --clean" --max-tokens 100 --max-tool-tokens 80 --strict-schema --json
 ```
 
 For development, install `python -m pip install -e '.[test]'` and run `pytest -q -W error`. Integration tests use loopback sockets. See the [full workflow](.github/workflows/ci.yml).
+
+[LinkedIn](https://www.linkedin.com/in/adil-tajdar-521b91241) · [GitHub](https://github.com/AdilTajdar4) · [Kaggle](https://www.kaggle.com/adiltajdar)

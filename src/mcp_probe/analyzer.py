@@ -103,3 +103,36 @@ def analyze(tools, rate=1.0, exact=False):
         "cost_usd_per_turn": total * rate / 1e6,
         "issues": sum(len(row["issues"]) for row in rows),
     }
+
+
+def tool_budget_report(servers, total, default, overrides, *, scoped=False):
+    ranked = []
+    for server in servers:
+        for row in server.get("tools", []):
+            name, tokens = row["name"], row["tokens"]
+            budget = overrides.get(name, default)
+            if scoped:
+                budget = overrides.get(f"{server['name']}/{name}", budget)
+            ranked.append(
+                {
+                    "server": server["name"],
+                    "tool": name,
+                    "tokens": tokens,
+                    "budget": budget,
+                }
+            )
+    ranked.sort(key=lambda t: (-t["tokens"], t["server"], t["tool"]))
+    violations = []
+    top = []
+    for tool in ranked:
+        over = tool["budget"] is not None and tool["tokens"] > tool["budget"]
+        if over:
+            violations.append(tool)
+        if len(top) < 5:
+            share = round(100 * tool["tokens"] / total, 2) if total else 0
+            top.append(dict(tool, share_pct=share, over=over))
+    return {
+        "max_tool_tokens": default,
+        "tool_budget_violations": violations,
+        "top_tools": top,
+    }

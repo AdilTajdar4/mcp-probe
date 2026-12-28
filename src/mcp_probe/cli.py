@@ -6,7 +6,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from .analyzer import analyze
+from .analyzer import analyze, tool_budget_report
 from .fuzzer import fuzz
 from .inspector import inspect_server
 from .reporter import render
@@ -19,6 +19,34 @@ def _mapping(value):
     ):
         raise ValueError("expected string mapping")
     return value
+
+
+def _tool_budgets(path, default):
+    if path is None:
+        return default, {}
+    try:
+        config = json.loads(Path(path).expanduser().read_text(encoding="utf8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f"cannot read --tool-budgets: {exc}") from exc
+    if not isinstance(config, dict):
+        raise TypeError("--tool-budgets expects a JSON object")
+    if "default" in config or "tools" in config:
+        if config.keys() - {"default", "tools"}:
+            raise ValueError("unexpected key in --tool-budgets")
+        if "default" in config:
+            default = config["default"]
+            if type(default) is not int or default < 0:
+                raise ValueError(
+                    "--tool-budgets default must be a non-negative integer"
+                )
+        config = config.get("tools", {})
+    if not isinstance(config, dict) or any(
+        type(value) is not int or value < 0 for value in config.values()
+    ):
+        raise ValueError(
+            "--tool-budgets expects tool names mapped to non-negative integers"
+        )
+    return default, config
 
 
 def _targets(args):
@@ -95,6 +123,10 @@ def main(argv=None):
             "--timeout", type=float, default=5, help="seconds per RPC (default 5)"
         )
         p.add_argument("--max-tokens", type=int)
+        p.add_argument(
+            "--max-tool-tokens", type=int, help="default token limit per tool"
+        )
+        p.add_argument("--tool-budgets", metavar="PATH", help="JSON tool budget file")
         p.add_argument("--strict-schema", action="store_true")
         p.add_argument("--json", action="store_true")
         p.add_argument("--usd-per-million", type=float, default=1.0)
@@ -109,11 +141,16 @@ def main(argv=None):
             )
     args = parser.parse_args(argv)
     servers, failures = [], []
+    default, overrides = None, {}
     try:
         if not 0 < args.timeout <= 86400 or not 0 <= args.usd_per_million <= 1e12:
             raise ValueError("invalid timeout or price")
-        if args.max_tokens is not None and args.max_tokens < 0:
+        if any(
+            limit is not None and limit < 0
+            for limit in (args.max_tokens, args.max_tool_tokens)
+        ):
             raise ValueError("negative token budget")
+        default, overrides = _tool_budgets(args.tool_budgets, args.max_tool_tokens)
         for name, factory in _targets(args):
             try:
                 servers.append({"name": name, **_audit(factory, args)})
@@ -151,8 +188,19 @@ def main(argv=None):
         for p in s.get("probes", [])
     ):
         failures.append("Tool probe failed")
+    budgets = {}
+    if args.max_tool_tokens is not None or args.tool_budgets is not None:
+        budgets = tool_budget_report(
+            servers, total, default, overrides, scoped=args.command == "config-audit"
+        )
+        for violation in budgets["tool_budget_violations"]:
+            failures.append(
+                f"Tool token budget exceeded for {violation['server']}/{violation['tool']} "
+                f"({violation['tokens']} tokens > {violation['budget']} allowed)"
+            )
     report = {
         "servers": servers,
+        **budgets,
         "tokens": total,
         "issues": issues,
         "failures": failures,
