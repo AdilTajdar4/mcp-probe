@@ -7,6 +7,13 @@ def _safe(value):
     return "".join(c if c.isprintable() else "?" for c in str(value))
 
 
+def _token_columns(row):
+    return (
+        f"{row['tokens']:>6}  {row.get('description_tokens', 0):>4}  "
+        f"{row.get('schema_tokens', 0):>6}"
+    )
+
+
 def _top_tools(report):
     top = report["top_tools"]
     if not top:
@@ -15,12 +22,12 @@ def _top_tools(report):
     width = max(4, *map(len, labels))
     yield ""
     yield "TOP TOOLS"
-    yield f"{'TOOL':<{width}}  TOKENS    SHARE  BUDGET  STATUS"
+    yield f"{'TOOL':<{width}}  TOKENS  DESC  SCHEMA    SHARE  BUDGET  STATUS"
     for label, row in zip(labels, top):
         budget = row["budget"] if row["budget"] is not None else "none"
         status = "OVER" if row["over"] else "ok"
         yield (
-            f"{label:<{width}}  {row['tokens']:>6}  {row['share_pct']:>6.2f}%  "
+            f"{label:<{width}}  {_token_columns(row)}  {row['share_pct']:>6.2f}%  "
             f"{budget:>6}  {status}"
         )
     yield ""
@@ -65,10 +72,10 @@ def render(report, as_json=False):
             f"{name}  init {server['init_ms']:.2f} ms  resources {server['resources']}"
         )
         width = max([4] + [len(t["name"]) for t in server["tools"]])
-        lines.append(f"{'TOOL':<{width}}  TOKENS  ISSUES")
+        lines.append(f"{'TOOL':<{width}}  TOKENS  DESC  SCHEMA  ISSUES")
         for tool in server["tools"]:
             lines.append(
-                f"{_safe(tool['name']):<{width}}  {tool['tokens']:>6}  {len(tool['issues']):>6}"
+                f"{_safe(tool['name']):<{width}}  {_token_columns(tool)}  {len(tool['issues']):>6}"
             )
             lines.extend("  - " + _safe(i) for i in tool["issues"])
         for probe in server.get("probes", []):
@@ -77,6 +84,10 @@ def render(report, as_json=False):
             lines.append(f"{label.rstrip()}  {probe['status']}{detail}")
     if "top_tools" in report:
         lines.extend(_top_tools(report))
+    if report.get("schema_snapshot", {}).get("status") == "unchanged":
+        count = sum(len(s["tools"]) for s in report["servers"])
+        lines.append(f"Schema snapshot unchanged ({count} tools)")
+    if "top_tools" in report or "schema_snapshot" in report:
         lines.extend(map(_safe, report["failures"]))
     else:
         lines.extend(report["failures"])

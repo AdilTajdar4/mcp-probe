@@ -16,8 +16,12 @@ def _encoding():
     return tiktoken.get_encoding("o200k_base")
 
 
+def canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def estimate_tokens(tool, exact=False):
-    text = json.dumps(tool, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    text = tool if isinstance(tool, str) else canonical_json(tool)
     if exact:
         return len(_encoding().encode_ordinary(text))
     # Approximate BPE pre-tokenization and short punctuation merges.
@@ -93,7 +97,17 @@ def lint_tool(tool):
 
 def analyze(tools, rate=1.0, exact=False):
     rows = [
-        {"name": t["name"], "tokens": estimate_tokens(t, exact), "issues": lint_tool(t)}
+        {
+            "name": t["name"],
+            "tokens": estimate_tokens(t, exact),
+            "description_tokens": estimate_tokens(t["description"], exact)
+            if isinstance(t.get("description"), str)
+            else 0,
+            "schema_tokens": estimate_tokens(canonical_json(t["inputSchema"]), exact)
+            if "inputSchema" in t
+            else 0,
+            "issues": lint_tool(t),
+        }
         for t in tools
     ]
     total = sum(row["tokens"] for row in rows)
@@ -118,6 +132,8 @@ def tool_budget_report(servers, total, default, overrides, *, scoped=False):
                     "server": server["name"],
                     "tool": name,
                     "tokens": tokens,
+                    "description_tokens": row.get("description_tokens", 0),
+                    "schema_tokens": row.get("schema_tokens", 0),
                     "budget": budget,
                 }
             )

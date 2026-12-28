@@ -10,6 +10,7 @@ from .analyzer import analyze, tool_budget_report
 from .fuzzer import fuzz
 from .inspector import inspect_server
 from .reporter import render
+from .snapshot import check_snapshot, server_snapshot
 from .transport import Client, ProtocolError
 
 
@@ -95,13 +96,15 @@ def _targets(args):
         )
 
 
-def _audit(factory, args):
+def _audit(factory, args, name, snapshots):
     with factory() as client:
         catalog = inspect_server(client)
     result = analyze(catalog["tools"], args.usd_per_million, args.tiktoken)
     result.update(init_ms=catalog["init_ms"], resources=len(catalog["resources"]))
     if args.command == "fuzz":
         result["probes"] = fuzz(factory, catalog["tools"])
+    if snapshots is not None:
+        snapshots[name] = server_snapshot(catalog["tools"])
     return result
 
 
@@ -127,6 +130,15 @@ def main(argv=None):
             "--max-tool-tokens", type=int, help="default token limit per tool"
         )
         p.add_argument("--tool-budgets", metavar="PATH", help="JSON tool budget file")
+        p.add_argument("--max-tools", type=int, help="maximum total tool count")
+        p.add_argument(
+            "--snapshot",
+            metavar="PATH",
+            help="compare tool definitions with a saved snapshot",
+        )
+        p.add_argument(
+            "--write-snapshot", metavar="PATH", help="save tool definition fingerprints"
+        )
         p.add_argument("--strict-schema", action="store_true")
         p.add_argument("--json", action="store_true")
         p.add_argument("--usd-per-million", type=float, default=1.0)
@@ -141,8 +153,13 @@ def main(argv=None):
             )
     args = parser.parse_args(argv)
     servers, failures = [], []
+    snapshots = (
+        {} if args.snapshot is not None or args.write_snapshot is not None else None
+    )
     default, overrides = None, {}
     try:
+        if args.max_tools is not None and args.max_tools < 1:
+            raise ValueError("--max-tools must be at least 1")
         if not 0 < args.timeout <= 86400 or not 0 <= args.usd_per_million <= 1e12:
             raise ValueError("invalid timeout or price")
         if any(
@@ -153,7 +170,7 @@ def main(argv=None):
         default, overrides = _tool_budgets(args.tool_budgets, args.max_tool_tokens)
         for name, factory in _targets(args):
             try:
-                servers.append({"name": name, **_audit(factory, args)})
+                servers.append({"name": name, **_audit(factory, args, name, snapshots)})
             except (
                 OSError,
                 ValueError,
@@ -176,6 +193,17 @@ def main(argv=None):
                 servers.append({"name": name, "error": detail})
     except (OSError, ValueError, TypeError) as exc:
         failures.append(str(exc))
+    extra = {}
+    if snapshots is not None:
+        complete = not failures and all("error" not in s for s in servers)
+        extra["schema_snapshot"] = check_snapshot(
+            snapshots, args.snapshot, args.write_snapshot, complete, failures
+        )
+    if args.max_tools is not None:
+        count = sum(len(s.get("tools", [])) for s in servers)
+        extra.update(tool_count=count, max_tools=args.max_tools)
+        if count > args.max_tools:
+            failures.append(f"Tool count exceeded ({count} > {args.max_tools} allowed)")
     total = sum(s.get("tokens", 0) for s in servers)
     issues = sum(s.get("issues", 0) for s in servers)
     if args.max_tokens is not None and total > args.max_tokens:
@@ -201,6 +229,7 @@ def main(argv=None):
     report = {
         "servers": servers,
         **budgets,
+        **extra,
         "tokens": total,
         "issues": issues,
         "failures": failures,

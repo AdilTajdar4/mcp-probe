@@ -30,7 +30,14 @@ def test_verbose_tool(command, capsys):
     args = ["audit", command, "--max-tokens", "1200", "--max-tool-tokens", "100"]
     report = run_json(capsys, 1, *args)
     assert report["tokens"] < 1200
-    violation = {"server": "server", "tool": "bloated", "tokens": 683, "budget": 100}
+    violation = {
+        "server": "server",
+        "tool": "bloated",
+        "tokens": 683,
+        "description_tokens": 630,
+        "schema_tokens": 22,
+        "budget": 100,
+    }
     assert report["tool_budget_violations"] == [violation]
     assert len(report["failures"]) == 1
     top = report["top_tools"]
@@ -78,7 +85,14 @@ def test_scoped_limit(command, capsys, tmp_path):
     args = ["config-audit", path, "--tool-budgets", limits]
     report = run_json(capsys, 1, *args)
     assert report["tool_budget_violations"] == [
-        {"server": "b", "tool": "echo", "tokens": 80, "budget": 0}
+        {
+            "server": "b",
+            "tool": "echo",
+            "tokens": 80,
+            "description_tokens": 7,
+            "schema_tokens": 44,
+            "budget": 0,
+        }
     ]
     assert [t["server"] for t in report["top_tools"]] == ["a", "b"]
     assert report["top_tools"][0]["share_pct"] == 50
@@ -169,8 +183,8 @@ def test_legacy_output(monkeypatch, capsys):
     assert main(args) == 0
     assert capsys.readouterr().out == (
         "server  init 1.00 ms  resources 1\n"
-        "TOOL  TOKENS  ISSUES\n"
-        "echo      80       0\n"
+        "TOOL  TOKENS  DESC  SCHEMA  ISSUES\n"
+        "echo      80     0       0       0\n"
         "PASS  80 tokens  0 issues  $0.000080/turn\n"
     )
     assert main(args + ["--json"]) == 0
@@ -189,7 +203,14 @@ def test_unranked_overage(command, capsys, tmp_path):
     path = write_json(tmp_path / "limits", {"write": 46})
     report = run_json(capsys, 1, "audit", command, "--tool-budgets", path)
     assert report["tool_budget_violations"] == [
-        {"server": "server", "tool": "write", "tokens": 47, "budget": 46}
+        {
+            "server": "server",
+            "tool": "write",
+            "tokens": 47,
+            "description_tokens": 7,
+            "schema_tokens": 22,
+            "budget": 46,
+        }
     ]
     assert all(t["budget"] is None and not t["over"] for t in report["top_tools"])
 
